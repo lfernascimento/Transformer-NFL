@@ -212,8 +212,31 @@ O protocolo aqui é outro, então os números não se comparam diretamente com o
 - **Lesões e deriva na simulação de temporada (`sim.py`):** quase não mudou o erro de vitórias.
 - **Ajustes de pré-temporada (`preseason test.py`):** carryover, mais temporadas, QB novato, fumbles e técnico novo. Nenhum ficou.
 
+### E9. Alvo auxiliar no TeamNet (`team_aux.py`)
+- **Como:** além do placar, prever o EPA de passe e de corrida de cada ataque no jogo. Peso escolhido em 2023, 5 seeds.
+
+| Peso | 2023 | 2024 em diante |
+|---|---|---|
+| 0 | 10,240 | 9,914 |
+| 0,1 (escolhido) | 10,235 | 9,917 |
+| 0,3 | 10,237 | 9,926 |
+| 1,0 | 10,236 | 9,922 |
+
+- **Leitura:** sem ganho. O erro nos duelos foi 0,954 (1,000 = chutar a média).
+
+### E10. Alvo para escolher vencedores (`winners.py`)
+- **Como:** ridge treinado em três alvos, comparado com a linha, 2024 em diante.
+
+| Alvo | Acertos | Brier | Nos palpites diferentes da margem |
+|---|---|---|---|
+| Margem | 67,1% | 0,2137 | |
+| Vencedor | 66,0% | 0,2184 | 21 de 51 |
+| Linha como professora | 65,5% | 0,2138 | 8 de 29 |
+| Linha de fechamento (referência) | 67,9% | 0,2089 | 53 de 100 |
+
+- **Leitura:** a margem continua sendo o melhor alvo.
+
 ## Parte F: ainda não testado
-- Alvo auxiliar (EPA de passe e corrida) no `TeamNet`.
 - Jogadores dentro do `TeamNet`.
 - Cobertura defensiva durante a temporada atual.
 - Relatório de lesões nos palpites semanais.
