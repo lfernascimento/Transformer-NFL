@@ -1,14 +1,21 @@
 import os, urllib.request
 import pandas as pd, numpy as np
 from sklearn.linear_model import Ridge
+
 cols=['game_id','season','week','game_date','home_team','away_team','home_score','away_score','spread_line','location','posteam','defteam','down','ydstogo','yardline_100','score_differential','game_seconds_remaining','pass','rush','yards_gained','epa','success','sack','interception','fumble_lost','qb_hit','play_id','special','qb_dropback','passer_player_id','rusher_player_id']
 for y in range(2016,2027):
     if not os.path.exists(f'{y}.csv.gz'):
         print('downloading',y)
         urllib.request.urlretrieve(f'https://github.com/nflverse/nflverse-data/releases/download/pbp/play_by_play_{y}.csv.gz',f'{y}.csv.gz')
+
 p=pd.concat([pd.read_csv(f'{y}.csv.gz',usecols=cols) for y in range(2016,2027)])
 g=p.groupby('game_id').first().reset_index().sort_values(['game_date','game_id'])
 g=g[['game_id','season','week','game_date','home_team','away_team','home_score','away_score','spread_line','location']].reset_index(drop=True)
+
+allGames=pd.read_csv('https://github.com/nflverse/nflverse-data/releases/download/schedules/games.csv')
+weather_cols = [c for c in ['game_id','roof','temp','wind'] if c in allGames.columns]
+g = g.merge(allGames[weather_cols], on='game_id', how='left')
+
 allp=p.sort_values(['game_date','game_id','play_id'])
 p=allp[((allp['pass']==1)|(allp.rush==1))&allp.epa.notna()&allp.down.notna()].copy()
 F=np.stack([p.down/4,p.ydstogo.clip(0,30)/10,p.yardline_100/100,p.score_differential.clip(-28,28)/14,p.game_seconds_remaining/3600,p['pass'],p.yards_gained.clip(-15,50)/10,p.epa.clip(-7,7)/1.5,p.success,p.sack,p.interception+p.fumble_lost,p.qb_hit],1).astype('float32')
@@ -70,6 +77,8 @@ def matchup(home,away,date,R,qbHome,qbAway,neutral):
     return np.r_[a-b,qbRating(qbHome,date)-qbRating(qbAway,date),0 if neutral else 1]
 
 hist={}; X=[]; aux=[]; roll=[]; adj=[]; summ={}
+qb_home=[]; qb_away=[]; qb_home_r=[]; qb_away_r=[]
+
 def feats(team):
     h=hist.get(team,[])[-8:]
     toks=[]
@@ -82,7 +91,6 @@ def rolling(team):
     a=np.array(h); w=0.88**np.arange(len(a))[::-1]
     return (a*w[:,None]).sum(0)/(w.sum()+2)
 
-allGames=pd.read_csv('https://github.com/nflverse/nflverse-data/releases/download/schedules/games.csv')
 regular=set(allGames[allGames.game_type=='REG'].game_id)
 preIds=[]; preAdj=[]
 def preseason(year,date):
@@ -104,6 +112,8 @@ for i,r in g.iterrows():
     key=(r.season,r.week)
     if key not in cache: cache[key]=ratings(date)
     qh=starter.get((r.game_id,r.home_team)); qa=starter.get((r.game_id,r.away_team))
+    qb_home.append(qh); qb_away.append(qa)
+    qb_home_r.append(qbRating(qh,date)); qb_away_r.append(qbRating(qa,date))
     adj.append(matchup(r.home_team,r.away_team,date,cache[key],qh,qa,r.location=='Neutral'))
     X.append((feats(r.home_team),feats(r.away_team)))
     roll.append(np.r_[rolling(r.home_team),rolling(r.away_team)])
@@ -128,8 +138,7 @@ def qbByName(name):
 
 date=pd.Timestamp('2026-12-27')
 nextAdj=matchup('KC','SF',date,ratings(date),qbByName('P.Mahomes'),qbByName('B.Purdy'),False)
-sched=pd.read_csv('https://github.com/nflverse/nflverse-data/releases/download/schedules/games.csv')
-sched=sched[(sched.season==2026)&(sched.game_type=='REG')].reset_index(drop=True)
+sched=allGames[(allGames.season==2026)&(allGames.game_type=='REG')].reset_index(drop=True)
 left=sched[sched.result.isna()].reset_index(drop=True)
 qbNow={}
 for r in g.itertuples():
@@ -141,7 +150,18 @@ for team,name in qbFix.items(): qbNow[team]=qbByName(name)
 print('starters assumed:',', '.join(f'{x} {qbNames.get(qbNow[x],qbNow[x])}' for x in teams))
 today=ratings(date)
 leftAdj=np.array([matchup(r.home_team,r.away_team,date,today,qbNow[r.home_team],qbNow[r.away_team],r.location=='Neutral') for r in left.itertuples()])
+left_qb_home=[qbNow[r.home_team] for r in left.itertuples()]
+left_qb_away=[qbNow[r.away_team] for r in left.itertuples()]
+left_qb_home_r=[qbRating(qbNow[r.home_team],date) for r in left.itertuples()]
+left_qb_away_r=[qbRating(qbNow[r.away_team],date) for r in left.itertuples()]
 pairs=np.array([[matchup(a,b,date,today,qbNow[a],qbNow[b],False) for b in teams] for a in teams])
-pd.to_pickle(dict(preIds=np.array(preIds),preAdj=np.array(preAdj),sched=sched,left=left,leftAdj=leftAdj,pairs=pairs,teams=teams,g=g,F=F,X=X,roll=np.array(roll),aux=np.array(aux,dtype='float32'),next_x=(feats('KC'),feats('SF')),
-    next_roll=np.r_[rolling('KC'),rolling('SF')],adj=np.array(adj),next_adj=nextAdj),'data.pkl')
+
+pd.to_pickle(dict(
+    preIds=np.array(preIds),preAdj=np.array(preAdj),sched=sched,left=left,leftAdj=leftAdj,pairs=pairs,teams=teams,g=g,F=F,X=X,
+    roll=np.array(roll),aux=np.array(aux,dtype='float32'),next_x=(feats('KC'),feats('SF')),
+    next_roll=np.r_[rolling('KC'),rolling('SF')],adj=np.array(adj),next_adj=nextAdj,
+    qb_home=qb_home,qb_away=qb_away,qb_home_r=np.array(qb_home_r,dtype='float32'),qb_away_r=np.array(qb_away_r,dtype='float32'),
+    left_qb_home=left_qb_home,left_qb_away=left_qb_away,
+    left_qb_home_r=np.array(left_qb_home_r,dtype='float32'),left_qb_away_r=np.array(left_qb_away_r,dtype='float32'),
+),'data.pkl')
 print(len(g),len(F))
