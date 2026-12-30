@@ -1,7 +1,8 @@
 # NFL Transformers (`TeamNet`)
 
-Modelo neural baseado em **Transformers** para previsão de margens, vencedores (*Moneyline*) e *spread* (ATS) na NFL. Este repositório documenta a arquitetura, o fluxo de produção e uma **auditoria rigorosa** de vazamento de dados (*data leakage*), ablação de features e testes *walk-forward* contra a linha de fechamento de Vegas.
+Projeto de **modelagem esportiva** baseado em **Transformers** para estimação de força de times, projeção de partidas e análise de eficiência de mercado na NFL. A linha de fechamento de Vegas é utilizada como **benchmark externo** (referência de mercado mais eficiente) para avaliar erro de previsão (MAE), acerto de vencedores e viés residual.
 
+Este repositório documenta a arquitetura, o fluxo de produção e uma **auditoria rigorosa** de vazamento de dados (*data leakage*), ablação de features e testes *walk-forward*.
 ---
 
 ## 1. Arquitetura e Protocolo de Validação
@@ -76,7 +77,7 @@ Para o histórico completo de testes, hipóteses descartadas e rodadas anteriore
 
 ## 3. Conclusão
 
-Até o momento, **nenhuma feature comprovou vantagem sobre a linha de fechamento**. O avanço desta auditoria foi **metodológico**: pré-treino restrito a `2016–2022`, clima previsto (`Open-Meteo`) para jogos futuros *outdoor* e logs separados, registrados e congelados antes dos jogos.
+O modelo se aproxima do benchmark de mercado em erro absoluto médio (MAE) e acerto de vencedores, mas até o momento **nenhuma feature comprovou vantagem estatística consistente sobre a linha de fechamento**. O avanço desta auditoria foi **metodológico**: pré-treino restrito a `2016–2022`, clima previsto (`Open-Meteo`) para jogos futuros *outdoor* e logs separados, registrados e congelados antes dos jogos.
 
 ---
 
