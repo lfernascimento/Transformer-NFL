@@ -13,10 +13,12 @@ useHuber='--huber' in sys.argv
 centerRes='--center-res' in sys.argv
 useSituational='--situational' in sys.argv
 useInjuries='--with-injuries' in sys.argv
+useAuxEPA='--aux-epa' in sys.argv
 
 device='cuda' if torch.cuda.is_available() else 'cpu'
 K = int(next((a.split('=')[1] for a in sys.argv if a.startswith('--k=')), 16))
 decay = float(next((a.split('=')[1] for a in sys.argv if a.startswith('--decay=')), 0.0))
+aux_w = float(next((a.split('=')[1] for a in sys.argv if a.startswith('--aux-w=')), 0.25))
 D=pd.read_pickle('data.pkl'); g=D['g']; left=D['left']
 n=len(g); season=g.season.values
 
@@ -176,6 +178,12 @@ if useInjuries:
 flags=torch.from_numpy(home).float()
 scores=torch.tensor((g[['home_score','away_score']].values-22)/10).float()
 
+if useAuxEPA:
+    aux_raw = pd.read_pickle('aux_epa.pkl')
+    aux_epa = torch.from_numpy(aux_raw / (aux_raw[tr].std(0) + 1e-6)).float()
+else:
+    aux_epa = torch.zeros(len(g), 2)
+
 class TeamNet(nn.Module):
     def __init__(self,d=128):
         super().__init__()
@@ -185,6 +193,7 @@ class TeamNet(nn.Module):
         self.cross=nn.MultiheadAttention(d,4,0.3,batch_first=True)
         self.norm=nn.LayerNorm(d)
         self.head=nn.Sequential(nn.Linear(d*2+1+extra_dim,64),nn.GELU(),nn.Dropout(0.3),nn.Linear(64,3))
+        self.aux_head=nn.Linear(d*2+1+extra_dim,2)
     def forward(self,x,empty,flag,extra,anc=None):
         a,b=x[:,0],x[:,1]; ma,mb=empty[:,0],empty[:,1]
         a=self.enc(self.inp(a),src_key_padding_mask=ma)
@@ -198,30 +207,35 @@ class TeamNet(nn.Module):
         else:
             pool = lambda z, m: (z * (~m)[..., None]).sum(1) / (~m).sum(1, keepdim=True)
         za,zb=pool(ca,ma),pool(cb,mb)
-        one=self.head(torch.cat([za,zb,flag[:,None],extra],1))
-        two=self.head(torch.cat([zb,za,-flag[:,None],-extra],1))
+        f_one=torch.cat([za,zb,flag[:,None],extra],1)
+        f_two=torch.cat([zb,za,-flag[:,None],-extra],1)
+        one=self.head(f_one)
+        two=self.head(f_two)
+        aux_pred=(self.aux_head(f_one)-self.aux_head(f_two))*0.5
         mu=torch.stack([one[:,0],two[:,0]],1)
         if useAnchor and anc is not None:
             shift = torch.stack([anc * 0.5, -anc * 0.5], 1)
             mu = mu + shift
         sd=nn.functional.softplus(torch.stack([one[:,1],two[:,1]],1))+0.3
         rho=0.8*torch.tanh((one[:,2]+two[:,2])/2)
-        return mu,sd,rho
+        return mu,sd,rho,aux_pred
 
-def loss_fn(mu,sd,rho,y):
+def loss_fn(mu,sd,rho,aux_pred,y,y_aux=None):
     u=(y-mu)/sd
     q=(u[:,0]**2+u[:,1]**2-2*rho*u[:,0]*u[:,1])/(1-rho**2)
     base = (sd.log().sum(1)+0.5*(1-rho**2).log()+0.5*q).mean()
     if useHuber:
         pred_m = mu[:,0] - mu[:,1]
         true_m = y[:,0] - y[:,1]
-        return base + 0.5 * F.smooth_l1_loss(pred_m, true_m, beta=0.5)
+        base = base + 0.5 * F.smooth_l1_loss(pred_m, true_m, beta=0.5)
+    if useAuxEPA and y_aux is not None:
+        base = base + aux_w * F.smooth_l1_loss(aux_pred, y_aux, beta=0.5)
     return base
 
 def predict(net,ids):
     net.eval()
     with torch.no_grad():
-        mu,sd,rho=net(seqs[ids].to(device),masks[ids].to(device),flags[ids].to(device),extra[ids].to(device),anchor_t[ids].to(device))
+        mu,sd,rho,_=net(seqs[ids].to(device),masks[ids].to(device),flags[ids].to(device),extra[ids].to(device),anchor_t[ids].to(device))
     return mu.cpu(),sd.cpu(),rho.cpu()
 
 margin=g.margin.values.astype(float)
@@ -237,11 +251,14 @@ for seed in range(1 if quick else 5):
         for i in range(0,len(order),32):
             ids=order[i:i+32]
             out=net(seqs[ids].to(device),masks[ids].to(device),flags[ids].to(device),extra[ids].to(device),anchor_t[ids].to(device))
-            loss=loss_fn(*out,scores[ids].to(device))
+            loss=loss_fn(*out,scores[ids].to(device),aux_epa[ids].to(device))
             opt.zero_grad(); loss.backward()
             torch.nn.utils.clip_grad_norm_(net.parameters(),1)
             opt.step()
-        score=loss_fn(*predict(net,va),scores[va]).item()
+        net.eval()
+        with torch.no_grad():
+            va_out=net(seqs[va].to(device),masks[va].to(device),flags[va].to(device),extra[va].to(device),anchor_t[va].to(device))
+            score=loss_fn(*va_out,scores[va].to(device),aux_epa[va].to(device)).item()
         if score<best:
             best=score; bad=0
             keep=predict(net,np.arange(len(home)))
@@ -263,22 +280,61 @@ if centerRes and useAnchor:
     mu[:,1] += bias * 0.5
 
 pred=mu[:,0]-mu[:,1]
+spread_line = g.spread_line.values.astype(float)
 
 R=D['adj']/(D['adj'][tr].std(0)+1e-9); N=D['next_adj'][None]/(D['adj'][tr].std(0)+1e-9)
 fit=lambda a:Ridge(a,fit_intercept=False).fit(R[tr],margin[tr])
 alpha=min([0.1,1,3,10,30,100,300],key=lambda a:np.abs(fit(a).predict(R[va])-margin[va]).mean())
 ridge=fit(alpha).predict(R)
 
-rng=np.random.default_rng(0)
-for name,ids in (('2023',va),('2024+',te)):
-    a=np.abs(pred[ids]-margin[ids]); b=np.abs(ridge[ids]-margin[ids])
-    d=a-b
-    boot=[d[rng.integers(0,len(d),len(d))].mean() for _ in range(4000)]
-    print(name,'transformer',round(a.mean(),3),'ridge',round(b.mean(),3),'line',round(float(np.abs(g.spread_line.values[ids]-margin[ids]).mean()),3),'diff interval',np.percentile(boot,[2.5,97.5]).round(3))
+# Predicted margin distribution from bivariate (mu, sd, rho)
+pred_sd = np.sqrt(sd[:,0]**2 + sd[:,1]**2 - 2*rho*sd[:,0]*sd[:,1])
+_erf = np.vectorize(math.erf)
+pred_win_prob = 0.5 * (1.0 + _erf(pred / (pred_sd * math.sqrt(2.0))))
+y_win = (margin > 0).astype(float)
+decided = margin != 0
+
+def boot_ci(diff_arr, rng, n_boot=4000):
+    boot = np.array([diff_arr[rng.integers(0, len(diff_arr), len(diff_arr))].mean() for _ in range(n_boot)])
+    return np.percentile(boot, [2.5, 97.5])
+
+rng = np.random.default_rng(0)
+eps = 1e-7
+for name, ids in (('2023', va), ('2024+', te)):
+    ae_tf = np.abs(pred[ids] - margin[ids])
+    ae_rg = np.abs(ridge[ids] - margin[ids])
+    ae_vg = np.abs(spread_line[ids] - margin[ids])
+    avg_sd = float(pred_sd[ids].mean())
+
+    # Probabilistic metrics per game (negative diffs mean TF beats Vegas)
+    dec = decided[ids]
+    p_tf = np.clip(pred_win_prob[ids][dec], eps, 1 - eps)
+    p_vg = np.clip(0.5 * (1.0 + _erf(spread_line[ids][dec] / (avg_sd * math.sqrt(2.0)))), eps, 1 - eps)
+    y_d = y_win[ids][dec]
+
+    brier_tf_v = (p_tf - y_d) ** 2
+    brier_vg_v = (p_vg - y_d) ** 2
+    ll_tf_v = -(y_d * np.log(p_tf) + (1 - y_d) * np.log(1 - p_tf))
+    ll_vg_v = -(y_d * np.log(p_vg) + (1 - y_d) * np.log(1 - p_vg))
+    nll_tf_v = 0.5 * np.log(2 * np.pi * pred_sd[ids]**2) + (margin[ids] - pred[ids])**2 / (2 * pred_sd[ids]**2)
+    nll_vg_v = 0.5 * np.log(2 * np.pi * avg_sd**2) + (margin[ids] - spread_line[ids])**2 / (2 * avg_sd**2)
+
+    print(
+        f"{name} | MAE: tf={ae_tf.mean():.3f} ridge={ae_rg.mean():.3f} line={ae_vg.mean():.3f} "
+        f"vs_ridge={boot_ci(ae_tf-ae_rg, rng).round(3)} | "
+        f"Brier={brier_tf_v.mean():.4f} LogLoss={ll_tf_v.mean():.4f} mNLL={nll_tf_v.mean():.3f} avgSD={avg_sd:.2f}"
+    )
+    print(
+        f"      vs Vegas (SD={avg_sd:.2f}) 95% CI (TF-Vegas, <0 wins): "
+        f"MAE={boot_ci(ae_tf-ae_vg, rng).round(3)} "
+        f"Brier={boot_ci(brier_tf_v-brier_vg_v, rng).round(4)} "
+        f"LogLoss={boot_ci(ll_tf_v-ll_vg_v, rng).round(4)} "
+        f"mNLL={boot_ci(nll_tf_v-nll_vg_v, rng).round(3)}"
+    )
 
 spread=math.sqrt(sd[n,0]**2+sd[n,1]**2-2*rho[n]*sd[n,0]*sd[n,1])
 win=0.5*(1+math.erf((mu[n,1]-mu[n,0])/spread/math.sqrt(2)))
 print(f'SF {mu[n,1]:.1f} (+-{sd[n,1]:.1f})  KC {mu[n,0]:.1f} (+-{sd[n,0]:.1f})  SF wins {win:.0%}  ridge KC margin {fit(alpha).predict(N)[0]:+.1f}')
 a=n+1; b=a+len(left)
-pd.to_pickle(dict(allMu=mu[:n],allSd=sd[:n],allRho=rho[:n],preMu=mu[b:],preSd=sd[b:],preRho=rho[b:],mu=mu[a:b],sd=sd[a:b],rho=rho[a:b],left=left,withRidge=useRidge,withQB=useQB,withWeather=useWeather,withAnchor=useAnchor,withHuber=useHuber,centerRes=centerRes,withSituational=useSituational,withInjuries=useInjuries,K=K,decay=decay),'pred.pkl')
+pd.to_pickle(dict(allMu=mu[:n],allSd=sd[:n],allRho=rho[:n],preMu=mu[b:],preSd=sd[b:],preRho=rho[b:],mu=mu[a:b],sd=sd[a:b],rho=rho[a:b],left=left,withRidge=useRidge,withQB=useQB,withWeather=useWeather,withAnchor=useAnchor,withHuber=useHuber,centerRes=centerRes,withSituational=useSituational,withInjuries=useInjuries,withAuxEPA=useAuxEPA,aux_w=aux_w,K=K,decay=decay),'pred.pkl')
 print('saved pred.pkl with',len(left),'games left')
