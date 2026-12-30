@@ -6,18 +6,23 @@ Modelo neural baseado em **Transformers** para previsão de margens, vencedores 
 
 ## 1. Arquitetura e Protocolo de Validação
 
-* **Encoder de jogadas (`play_encoder.pt`):** pré-treinado exclusivamente com temporadas **2016–2022**.
-  * *Ressalva de vazamento:* embora os pesos não tenham sido ajustados em jogos de 2023+, o critério de parada (*early stopping*) monitorou a temporada **2023**, que também atua como conjunto de validação na seleção de flags do `TeamNet`.
-* **Validação:** temporada **2023** (`285` jogos com margem e linha disponíveis).
-* **Out-of-Sample (OOS):** temporadas **2024–2026** (`810` jogos até a Semana 16 de 2026).
-* **Clima em tempo real (`Open-Meteo`):** para jogos futuros com `roof == 'outdoors'`, `fetch_weather.py` consulta temperatura (°F), vento (mph) e precipitação previstos para o horário do kickoff (`America/New_York`), e `apply_weather.py` atualiza apenas `data.pkl["left"]`. Estádios `dome` ou retráteis/fechados mantêm o padrão neutro (`70.0°F / 0.0 mph`).
-  * *Ressalva de simetria treino/produção:* no backtest histórico, `--with-weather` utiliza o **clima medido** durante o jogo (`nflverse`). Em produção, apenas a **previsão pré-jogo** está disponível — portanto, o impacto histórico de clima é otimista em relação ao ambiente ao vivo.
+- **Encoder de jogadas (`play_encoder.pt`):** pré-treinado exclusivamente com temporadas **2016–2022**.
+  - *Ressalva de vazamento:* embora os pesos não tenham sido ajustados em jogos de 2023+, o critério de parada (*early stopping*) monitorou a temporada **2023**, que também atua como conjunto de validação na seleção de flags do `TeamNet`.
+- **Validação:** temporada **2023** (`285` jogos com margem e linha disponíveis).
+- **Out-of-Sample (OOS):** temporadas **2024–2026** (`810` jogos até a Semana 16 de 2026).
+- **Clima em tempo real (`Open-Meteo`):** para jogos futuros com `roof == 'outdoors'`, `fetch_weather.py` consulta temperatura (°F), vento (mph) e precipitação previstos para o horário do kickoff (`America/New_York`), e `apply_weather.py` atualiza apenas `data.pkl["left"]`. Estádios `dome` ou retráteis/fechados mantêm o padrão neutro (`70.0°F / 0.0 mph`).
+  - *Ressalva de simetria treino/produção:* no backtest histórico, `--with-weather` utiliza o **clima medido** durante o jogo (`nflverse`). Em produção, apenas a **previsão pré-jogo** está disponível — portanto, o impacto histórico de clima é otimista em relação ao ambiente ao vivo.
 
 ---
 
 ## 2. Avaliação do Modelo
 
 ![Avaliação do Modelo NFL Transformers](nfl_report_v2.png)
+
+> **Nota sobre as métricas (`67.2%` vs. `68.3%`):**
+> - Na tabela de ablação abaixo, o `FULL` (`67.2%` em `2024+`) mede a configuração limpa de referência para comparar flags (sem o ajuste de lesões / `inj` e com a rodada isolada de ablação).
+> - Na imagem `nfl_report_v2.png`, a coluna **`ML model winners`** (`68.3%`, `551/807`) vem do arquivo `pred_ml.pkl` (modelo independente com os ajustes de produção).
+> - Já as colunas **`ATS model (vs line)`** e **`ATS model MAE`** vêm de `pred_ats.pkl` (`--anchor`), que recebe a linha de fechamento como entrada e prevê apenas uma correção sobre ela (`52.0%` ATS ainda está abaixo dos `52.4%` necessários para empatar em `-110`).
 
 ### 2.1 Ablação de Flags (`TeamNet` Independente — sem `--anchor`)
 
@@ -33,9 +38,9 @@ Cada flag foi removida individualmente do pacote completo para isolar seu efeito
 | `SOLO ridge` | 10.255 | 9.865 | 66.5% | 50.4% | `+0.018` | `+0.112` |
 
 **Leitura técnica:**
-* **`--with-qb`:** **maior efeito em `2024+`** (`-0.073` MAE, `+1.0%` ML, `+0.8%` ATS), mas **efeito pequeno em `2023`** (`-0.031` MAE).
-* **`--with-weather`:** segundo maior efeito consistente (`-0.025` em `2023`, `-0.031` e `+0.9%` ML em `2024+`), porém próximo da variância entre *seeds* do `TeamNet` (`10.24` a `10.42` em `2023`) e medido sobre clima observado (não previsto).
-* **`--situational` e `--decay`:** impacto praticamente neutro na validação de `2023` (remover `--situational` **melhorou** `2023` de `10.237` para `10.211`, e `FULL` superou `SOLO ridge` por apenas `0.018` em `2023`).
+- **`--with-qb`:** **maior efeito em `2024+`** (`-0.073` MAE, `+1.0%` ML, `+0.8%` ATS), mas **efeito pequeno em `2023`** (`-0.031` MAE).
+- **`--with-weather`:** segundo maior efeito consistente (`-0.025` em `2023`, `-0.031` e `+0.9%` ML em `2024+`), porém próximo da variância entre *seeds* do `TeamNet` (`10.24` a `10.42` em `2023`) e medido sobre clima observado (não previsto).
+- **`--situational` e `--decay`:** impacto praticamente neutro na validação de `2023` (remover `--situational` **melhorou** `2023` de `10.237` para `10.211`, e `FULL` superou `SOLO ridge` por apenas `0.018` em `2023`).
 
 ### 2.2 Testes Rejeitados (*Walk-Forward* e Residual)
 
@@ -52,7 +57,7 @@ Média `|diff|` entre times: simples `[0.619, 0.863, 0.817, 0.756]` vs. snaps `[
 | **Ancorado (`pred_ats.pkl`, `alpha=1000`)** | Simples (bruto) | `9.4579 → 9.4546` | `9.4695` | `53.0%` (`273-242`) | `66.7%` |
 | **Ancorado (`pred_ats.pkl`, `alpha=1000`)** | Ponderado (`snaps`) | `9.4579 → 9.4531` | `9.4695` | `52.6%` (`271-244`) | `66.7%` |
 
-* *Nota sobre estabilidade:* ponderar por `snap_counts` estabilizou os coeficientes de `db` (no ancorado, de `-0.072 → +0.095` no bruto para **`+0.201 → +0.285`**), `skill` (`+0.255 → +0.282`) e `front7` (`+0.166 → +0.180`), mas não se converteu em melhora prática de MAE (`-0.0015`) nem de ATS (`-0.4%`) sobre o relatório simples.
+- *Nota sobre estabilidade:* ponderar por `snap_counts` estabilizou os coeficientes de `db` (no ancorado, de `-0.072 → +0.095` no bruto para **`+0.201 → +0.285`**), `skill` (`+0.255 → +0.282`) e `front7` (`+0.166 → +0.180`), mas não se converteu em melhora prática de MAE (`-0.0015`) nem de ATS (`-0.4%`) sobre o relatório simples.
 
 #### B. Descanso, Viagem/Fuso e Reversão de Jogos de 1 Posse (`test_rest_reversion.py`)
 *Ridge ajustado no residual de `pred.pkl` (`withAnchor=True`, `K=16`, `decay=0.10`), treino `2017–2022` → validação `2023` (`285j`) e OOS `2024+` (`810j`).*
@@ -63,7 +68,9 @@ Média `|diff|` entre times: simples `[0.619, 0.863, 0.817, 0.756]` vs. snaps `[
 | **Reversão de 1 posse (`close_luck_diff`)** | `9.9851 → 9.9850` (`-0.0001`) | `52.4% → 51.7%` | `9.5483 → 9.5499` (`+0.0016`) | `49.7% → 50.8%` |
 | **Tudo junto** | `9.9851 → 9.9843` (`-0.0008`) | `52.4% → 51.7%` | `9.5483 → 9.5619` (`+0.0136`) | `49.7% → 51.1%` |
 
-* *Leitura:* os sinais econômicos vieram na direção esperada (ex.: `close_luck_diff = -0.938` em `alpha=100`), mas já estavam precificados pela linha de fechamento e apenas adicionaram ruído em `2024+`.
+- *Leitura:* os sinais econômicos vieram na direção esperada (ex.: `close_luck_diff = -0.938` em `alpha=100`), mas já estavam precificados pela linha de fechamento e apenas adicionaram ruído em `2024+`.
+
+Para o histórico completo de testes, hipóteses descartadas e rodadas anteriores, veja [EXPERIMENTS.md](EXPERIMENTS.md).
 
 ---
 
@@ -94,3 +101,9 @@ py log.py pred_ml_wx.pkl log_ml_wx.csv
 py team.py --with-ridge --with-qb --with-weather --situational --k=16 --decay=0.10 --anchor --huber --center-res
 Copy-Item pred.pkl pred_ats_wx.pkl
 py log.py pred_ats_wx.pkl log_ats_wx.csv
+'
+# 5. Instalação
+'
+git clone [https://github.com/lfernascimento/Transformer-NFL.git](https://github.com/lfernascimento/Transformer-NFL.git)
+cd Transformer-NFL
+pip install numpy pandas scikit-learn torch matplotlib '

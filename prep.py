@@ -136,7 +136,7 @@ def qbByName(name):
     found=names[names.passer_player_name==name].passer_player_id
     return found.iloc[0] if len(found) else name
 
-date=pd.Timestamp('2026-12-27')
+date=pd.Timestamp.today().normalize()
 nextAdj=matchup('KC','SF',date,ratings(date),qbByName('P.Mahomes'),qbByName('B.Purdy'),False)
 sched=allGames[(allGames.season==2026)&(allGames.game_type=='REG')].reset_index(drop=True)
 left=sched[sched.result.isna()].reset_index(drop=True)
@@ -145,7 +145,7 @@ for r in g.itertuples():
     for team in (r.home_team,r.away_team):
         qbNow[team]=starter.get((r.game_id,team))
 qbNames=pd.read_csv('2026.csv.gz',usecols=['passer_player_id','passer_player_name']).dropna().drop_duplicates('passer_player_id').set_index('passer_player_id').passer_player_name
-qbFix={'ATL':'D.Jones','ARI':'C.Beck','PHI':'T.McKee','PIT':'W.Howard','JAX':'T.Lawrence'}
+qbFix={'ATL':'D.Jones','ARI':'C.Beck','PHI':'T.McKee','PIT':'D.Allar','JAX':'T.Lawrence'}
 for team,name in qbFix.items(): qbNow[team]=qbByName(name)
 print('starters assumed:',', '.join(f'{x} {qbNames.get(qbNow[x],qbNow[x])}' for x in teams))
 today=ratings(date)
