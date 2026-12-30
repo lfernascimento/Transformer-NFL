@@ -22,10 +22,11 @@ Modelo neural baseado em **Transformers** com cabeça Gaussiana bivariada hetero
 ## 2. Avaliação do Modelo
 
 ![Avaliação do Modelo NFL Transformers](nfl_report_v2.png)
-
+![Calibração e Erro Acumulado v2.0](v2_backtest.png)
 > **Nota sobre os modelos no relatório (`pred_v2_ml.pkl` vs. `pred_v2_ats.pkl`):**
 > - **Independent (`pred_v2_ml.pkl`):** não recebe a linha de fechamento como entrada; usado para previsão pura de vencedores (*Moneyline*).
 > - **Anchored (`pred_v2_ats.pkl`):** usa `--anchor`, recebendo a linha de fechamento como entrada e prevendo apenas uma correção residual sobre ela.
+
 
 ### 2.1 Comparativo Geral e *Proper Scoring Rules* (`2024+` OOS, `n=810`)
 
