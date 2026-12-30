@@ -1,5 +1,24 @@
-data.pkl
-data_long.pkl
-__pycache__/
+# Dados brutos e históricos locais
+2006.csv.gz
+2007.csv.gz
+2008.csv.gz
+2009.csv.gz
+2010.csv.gz
+2011.csv.gz
+2012.csv.gz
+2013.csv.gz
+2014.csv.gz
+2015.csv.gz
+ftn_*.csv
+injuries_*.csv
+roster_weekly_*.csv
+snaps_*.csv
+players.csv
+walk_*.csv
 
-part_*.csv
+# Backups, pickles e pesos auxiliares
+*.pkl
+play_encoder_big.pt
+play_encoder_calls.pt
+vecs.pt
+walk_encoder_*.pt

@@ -1,14 +1,17 @@
-# NFL Transformers (`TeamNet`)
+# NFL Transformers (`TeamNet`) — v2.0
 
-Projeto de **modelagem esportiva** baseado em **Transformers** para estimação de força de times, projeção de partidas e análise de eficiência de mercado na NFL. A linha de fechamento de Vegas é utilizada como **benchmark externo** (referência de mercado mais eficiente) para avaliar erro de previsão (MAE), acerto de vencedores e viés residual.
+Modelo neural baseado em **Transformers** com cabeça Gaussiana bivariada heteroscedástica ($\mu, \sigma, \rho$) para previsão de margens, probabilidades de vitória (*Moneyline*) e *spread* (ATS) na NFL. Este repositório documenta a arquitetura, o fluxo de produção e uma **auditoria rigorosa** de vazamento de dados (*data leakage*), ablação de features, *proper scoring rules* e testes *walk-forward* contra o mercado de fechamento.
 
-Este repositório documenta a arquitetura, o fluxo de produção e uma **auditoria rigorosa** de vazamento de dados (*data leakage*), ablação de features e testes *walk-forward*.
 ---
 
 ## 1. Arquitetura e Protocolo de Validação
 
 - **Encoder de jogadas (`play_encoder.pt`):** pré-treinado exclusivamente com temporadas **2016–2022**.
   - *Ressalva de vazamento:* embora os pesos não tenham sido ajustados em jogos de 2023+, o critério de parada (*early stopping*) monitorou a temporada **2023**, que também atua como conjunto de validação na seleção de flags do `TeamNet`.
+- **Cabeça Bivariada Heteroscedástica + Multi-Task v2.0 (`--aux-epa --aux-w=1.0`):**
+  - Estima simultaneamente médias ($\mu_h, \mu_a$), desvios-padrão ($\sigma_h, \sigma_a$) e correlação ($\rho$) entre os placares das equipes.
+  - Em **v2.0**, cabeças auxiliares de **`EPA/play`** (passagem e corrida filtradas para *garbage time*, `5%–95% WP`) compartilham o mesmo *backbone* do Transformer.
+  - *Ressalva de seleção:* o hiperparâmetro `--aux-w` foi testado olhando o período **2024+**, o mesmo conjunto usado na avaliação fora da amostra.
 - **Validação:** temporada **2023** (`285` jogos com margem e linha disponíveis).
 - **Out-of-Sample (OOS):** temporadas **2024–2026** (`810` jogos até a Semana 16 de 2026).
 - **Clima em tempo real (`Open-Meteo`):** para jogos futuros com `roof == 'outdoors'`, `fetch_weather.py` consulta temperatura (°F), vento (mph) e precipitação previstos para o horário do kickoff (`America/New_York`), e `apply_weather.py` atualiza apenas `data.pkl["left"]`. Estádios `dome` ou retráteis/fechados mantêm o padrão neutro (`70.0°F / 0.0 mph`).
@@ -20,12 +23,40 @@ Este repositório documenta a arquitetura, o fluxo de produção e uma **auditor
 
 ![Avaliação do Modelo NFL Transformers](nfl_report_v2.png)
 
-> **Nota sobre as métricas (`67.2%` vs. `68.3%`):**
-> - Na tabela de ablação abaixo, o `FULL` (`67.2%` em `2024+`) mede a configuração limpa de referência para comparar flags (sem o ajuste de lesões / `inj` e com a rodada isolada de ablação).
-> - Na imagem `nfl_report_v2.png`, a coluna **`ML model winners`** (`68.3%`, `551/807`) vem do arquivo `pred_ml.pkl` (modelo independente com os ajustes de produção).
-> - Já as colunas **`ATS model (vs line)`** e **`ATS model MAE`** vêm de `pred_ats.pkl` (`--anchor`), que recebe a linha de fechamento como entrada e prevê apenas uma correção sobre ela (`52.0%` ATS ainda está abaixo dos `52.4%` necessários para empatar em `-110`).
+> **Nota sobre os modelos no relatório (`pred_v2_ml.pkl` vs. `pred_v2_ats.pkl`):**
+> - **Independent (`pred_v2_ml.pkl`):** não recebe a linha de fechamento como entrada; usado para previsão pura de vencedores (*Moneyline*).
+> - **Anchored (`pred_v2_ats.pkl`):** usa `--anchor`, recebendo a linha de fechamento como entrada e prevendo apenas uma correção residual sobre ela.
 
-### 2.1 Ablação de Flags (`TeamNet` Independente — sem `--anchor`)
+### 2.1 Comparativo Geral e *Proper Scoring Rules* (`2024+` OOS, `n=810`)
+
+| Modelo | MAE | Brier Score | Log-Loss | Margin NLL | avgSD |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Vegas — Moneyline sem vig (mercado real de vencedor)** | — | `0.2069` | — | — | — |
+| **Vegas — Linha de Fechamento (SD fixo via spread)** | `9.552` | `0.2079` | `0.6029` | `3.930` | `12.75` |
+| **Baseline Ridge** | `9.859` | — | — | — | — |
+| **TeamNet Independente v2.0 (`--aux-w=1.0`, sem `--anchor`)** | `9.760` | `0.2111` | `0.6108` | `3.947` | `12.99` |
+| **TeamNet Ancorado Baseline (sem `--aux-epa`)** | `9.539` | `0.2074` | `0.6019` | `3.930` | `12.94` |
+| **TeamNet v2.0 Ancorado (`+ --aux-epa --aux-w=1.0`)** | `9.532` | `0.2064` | `0.5996` | `3.928` | `12.75` |
+
+**Pontos de atenção e leitura realista:**
+- **Brier Score vs. mercado real:** contra a probabilidade derivada do spread (`0.2079`), o ancorado v2.0 (`0.2064`) parece melhor. Porém, contra o **moneyline sem vig (`0.2069`)** — que é o mercado de fato para vencedor — a diferença é de apenas **`0.0005`**, ou seja, **praticamente empate**.
+- **Ancoragem:** o modelo ancorado (`--anchor`) recebe a linha de fechamento como entrada e prevê apenas uma correção residual sobre ela.
+- **MAE:** o intervalo de confiança de 95% do ancorado v2.0 contra a linha de fechamento (`[-0.069, +0.027]`) **inclui zero**.
+- **Vencedores (ML):** o modelo **independente v2.0** acerta **`546/807` (`67.7%`)** vencedores, contra **`551/807` (`68.3%`)** de Vegas.
+- **Alinhamento com logs da Semana 17:** os logs congelados da Semana 17 (`log_ml_wx.csv` e `log_ats_wx.csv`) foram gerados **sem `--aux-epa`**. Para os picks oficiais da Semana 17 (`LAC`, `NYJ`, `TEN`, `PHI`), utilize a imagem `week17.png` atualizada.
+
+### 2.2 Sweep do Peso Auxiliar `--aux-w` (Ancorado, `2024+`)
+
+> *Nota:* estes valores foram medidos em `2024+` (mesmo período da avaliação final), portanto servem apenas como registro de sensibilidade.
+
+| `--aux-w` | MAE | Brier | Log-Loss | mNLL | avgSD |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `0.10` | `9.536` | `0.2064` | `0.5996` | `3.927` | `12.70` |
+| `0.25` | `9.537` | `0.2064` | `0.5995` | `3.927` | `12.75` |
+| `0.50` | `9.536` | `0.2066` | `0.6000` | `3.928` | `12.81` |
+| `1.00` | `9.532` | `0.2064` | `0.5996` | `3.928` | `12.75` |
+
+### 2.3 Ablação de Flags (`TeamNet` Independente — sem `--anchor`, v1)
 
 Cada flag foi removida individualmente do pacote completo para isolar seu efeito real em validação (`2023`) e OOS (`2024+`):
 
@@ -39,11 +70,11 @@ Cada flag foi removida individualmente do pacote completo para isolar seu efeito
 | `SOLO ridge` | 10.255 | 9.865 | 66.5% | 50.4% | `+0.018` | `+0.112` |
 
 **Leitura técnica:**
-- **`--with-qb`:** **maior efeito em `2024+`** (`-0.073` MAE, `+1.0%` ML, `+0.8%` ATS), mas **efeito pequeno em `2023`** (`-0.031` MAE).
+- **`--with-qb`:** maior efeito em `2024+` (`-0.073` MAE, `+1.0%` ML, `+0.8%` ATS), mas efeito pequeno em `2023` (`-0.031` MAE).
 - **`--with-weather`:** segundo maior efeito consistente (`-0.025` em `2023`, `-0.031` e `+0.9%` ML em `2024+`), porém próximo da variância entre *seeds* do `TeamNet` (`10.24` a `10.42` em `2023`) e medido sobre clima observado (não previsto).
 - **`--situational` e `--decay`:** impacto praticamente neutro na validação de `2023` (remover `--situational` **melhorou** `2023` de `10.237` para `10.211`, e `FULL` superou `SOLO ridge` por apenas `0.018` em `2023`).
 
-### 2.2 Testes Rejeitados (*Walk-Forward* e Residual)
+### 2.4 Testes Rejeitados (*Walk-Forward* e Residual)
 
 Nenhuma das hipóteses abaixo entregou ganho consistente fora da amostra; todas foram mantidas fora do pipeline de produção:
 
@@ -77,34 +108,43 @@ Para o histórico completo de testes, hipóteses descartadas e rodadas anteriore
 
 ## 3. Conclusão
 
-O modelo se aproxima do benchmark de mercado em erro absoluto médio (MAE) e acerto de vencedores, mas até o momento **nenhuma feature comprovou vantagem estatística consistente sobre a linha de fechamento**. O avanço desta auditoria foi **metodológico**: pré-treino restrito a `2016–2022`, clima previsto (`Open-Meteo`) para jogos futuros *outdoor* e logs separados, registrados e congelados antes dos jogos.
+Até o momento, **não há evidência estatística de vantagem sobre o mercado de fechamento de Vegas**. A v2.0 (`--aux-epa`) melhora levemente o ajuste probabilístico frente ao modelo anterior sem `--aux-epa`, mas empata na prática com o **moneyline sem vig** (`0.2064` vs. `0.2069` no Brier), tem intervalo de confiança incluindo zero no `MAE` (`[-0.069, +0.027]`) e fica abaixo de Vegas em acertos de vencedor no modelo independente (`546/807` vs. `551/807`). O principal mérito do projeto é **metodológico**: pré-treino restrito a `2016–2022`, uso de *proper scoring rules*, clima previsto (`Open-Meteo`) para jogos futuros *outdoor* e auditoria transparente contra o mercado real.
 
 ---
 
-## 4. Fluxo de Produção (Semana 17+)
+## 4. Fluxo de Produção e Reprodução
 
 > **Logs oficiais:** `log_ml_wx.csv` e `log_ats_wx.csv`.
-> *(O `prep.py` só baixa arquivos que não existem localmente — apague o `2026.csv.gz` antes de rodar para garantir a atualização até a Semana 16.)*
+> *(O `prep.py` só baixa arquivos que não existem localmente — apague o `2026.csv.gz` antes de rodar para garantir a atualização. Nota: os logs congelados da Semana 17 foram gerados **sem** `--aux-epa`.)*
 
 ```powershell
-# 1. Atualizar dados (apagar 2026.csv.gz para baixar a Semana 16), depois buscar e aplicar clima real
+# 1. Atualizar dados (apagar 2026.csv.gz para baixar a Semana 16), gerar EPA auxiliar e aplicar clima real (Open-Meteo)
 Remove-Item -ErrorAction SilentlyContinue 2026.csv.gz
 py prep.py
+py make_aux_epa.py
 py fetch_weather.py
 py apply_weather.py
 
-# 2. Modelo Winners (independente, clima real Open-Meteo)
+# 2. Modelo Winners (independente, sem --aux-epa)
 py team.py --with-ridge --with-qb --with-weather --situational --k=16 --decay=0.10
-Copy-Item pred.pkl pred_ml_wx.pkl
-py log.py pred_ml_wx.pkl log_ml_wx.csv
+Copy-Item pred.pkl pred_v2_ml.pkl
+py log.py pred_v2_ml.pkl log_ml_wx.csv
 
-# 3. Modelo ATS (ancorado na linha de fechamento, clima real Open-Meteo)
-py team.py --with-ridge --with-qb --with-weather --situational --k=16 --decay=0.10 --anchor --huber --center-res
-Copy-Item pred.pkl pred_ats_wx.pkl
-py log.py pred_ats_wx.pkl log_ats_wx.csv
-'
-# 5. Instalação
-'
+# 3. Modelo ATS v2.0 (ancorado na linha de fechamento, com --aux-epa)
+py team.py --with-ridge --with-qb --with-weather --anchor --aux-epa --aux-w=1.0
+Copy-Item pred.pkl pred_v2_ats.pkl
+py log.py pred_v2_ats.pkl log_ats_wx.csv
+
+# 4. Gerar relatório visual
+py make_report_v2.py
+```
+
+---
+
+## 5. Instalação
+
+```powershell
 git clone [https://github.com/lfernascimento/Transformer-NFL.git](https://github.com/lfernascimento/Transformer-NFL.git)
 cd Transformer-NFL
-pip install numpy pandas scikit-learn torch matplotlib '
+pip install numpy pandas scikit-learn torch matplotlib
+```
