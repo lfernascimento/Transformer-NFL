@@ -1,0 +1,17 @@
+logged,game_id,gameday,home,away,netMargin,netProb,ridgeMargin,ridgeProb,line,diff,pick,dog,flags
+2026-12-29T21:45,2026_17_BAL_CIN,2026-12-31,CIN,BAL,8.51,0.739,6.9,0.695,10.5,-1.99,BAL,sim,ridge+qb+wx+situ+anc+hub+ctr
+2026-12-29T21:45,2026_17_NO_ATL,2027-01-03,ATL,NO,-2.98,0.411,1.9,0.557,-3.0,0.02,-,nao,ridge+qb+wx+situ+anc+hub+ctr
+2026-12-29T21:45,2026_17_SEA_CAR,2027-01-03,CAR,SEA,-2.79,0.417,-2.6,0.423,-3.5,0.71,CAR,sim,ridge+qb+wx+situ+anc+hub+ctr
+2026-12-29T21:45,2026_17_IND_CLE,2027-01-03,CLE,IND,4.46,0.631,2.4,0.57,4.5,-0.04,-,nao,ridge+qb+wx+situ+anc+hub+ctr
+2026-12-29T21:45,2026_17_NYG_DAL,2027-01-03,DAL,NYG,3.59,0.606,3.7,0.609,3.5,0.09,-,nao,ridge+qb+wx+situ+anc+hub+ctr
+2026-12-29T21:45,2026_17_WAS_JAX,2027-01-02,JAX,WAS,6.3,0.682,8.2,0.728,6.5,-0.2,-,nao,ridge+qb+wx+situ+anc+hub+ctr
+2026-12-29T21:45,2026_17_KC_LAC,2027-01-02,LAC,KC,-7.23,0.293,-7.1,0.3,-7.5,0.27,LAC,sim,ridge+qb+wx+situ+anc+hub+ctr
+2026-12-29T21:45,2026_17_BUF_MIA,2027-01-03,MIA,BUF,-16.28,0.11,-12.5,0.177,-16.5,0.22,-,nao,ridge+qb+wx+situ+anc+hub+ctr
+2026-12-29T21:45,2026_17_DEN_NE,2027-01-03,NE,DEN,-2.83,0.416,-0.6,0.483,-3.0,0.17,-,nao,ridge+qb+wx+situ+anc+hub+ctr
+2026-12-29T21:45,2026_17_MIN_NYJ,2027-01-03,NYJ,MIN,-4.14,0.378,-2.9,0.416,-4.5,0.36,NYJ,sim,ridge+qb+wx+situ+anc+hub+ctr
+2026-12-29T21:45,2026_17_LA_TB,2027-01-03,TB,LA,-3.44,0.398,-2.8,0.417,-3.5,0.06,-,nao,ridge+qb+wx+situ+anc+hub+ctr
+2026-12-29T21:45,2026_17_PIT_TEN,2027-01-03,TEN,PIT,-1.29,0.461,-0.3,0.492,-2.5,1.21,TEN,sim,ridge+qb+wx+situ+anc+hub+ctr
+2026-12-29T21:45,2026_17_LV_ARI,2027-01-03,ARI,LV,-5.33,0.344,-3.9,0.386,-6.0,0.67,ARI,sim,ridge+qb+wx+situ+anc+hub+ctr
+2026-12-29T21:45,2026_17_DET_CHI,2027-01-03,CHI,DET,4.51,0.633,0.6,0.517,5.5,-0.99,DET,sim,ridge+qb+wx+situ+anc+hub+ctr
+2026-12-29T21:45,2026_17_PHI_SF,2027-01-03,SF,PHI,16.13,0.888,16.2,0.886,16.5,-0.37,PHI,sim,ridge+qb+wx+situ+anc+hub+ctr
+2026-12-29T21:45,2026_17_HOU_GB,2027-01-04,GB,HOU,3.55,0.605,3.4,0.601,3.5,0.05,-,nao,ridge+qb+wx+situ+anc+hub+ctr

@@ -1,68 +1,96 @@
-# Transformer NFL
+# NFL Transformers (`TeamNet`)
 
-Predicting NFL games with a Transformer, compared against a ridge regression and the closing betting line.
+Modelo neural baseado em **Transformers** para previsão de margens, vencedores (*Moneyline*) e *spread* (ATS) na NFL. Este repositório documenta a arquitetura, o fluxo de produção e uma **auditoria rigorosa** de vazamento de dados (*data leakage*), ablação de features e testes *walk-forward* contra a linha de fechamento de Vegas.
 
-## Results
+---
 
-Average absolute error on the point margin, 2024 onwards (lower is better):
+## 1. Arquitetura e Protocolo de Validação
 
-| Model | Error |
-|---|---|
-| Closing betting line | 9.59 |
-| Ridge + missing starters | 9.75 |
-| Ridge | 9.88 |
-| Transformer + ridge | 9.89 |
+* **Encoder de jogadas (`play_encoder.pt`):** pré-treinado exclusivamente com temporadas **2016–2022**.
+  * *Ressalva de vazamento:* embora os pesos não tenham sido ajustados em jogos de 2023+, o critério de parada (*early stopping*) monitorou a temporada **2023**, que também atua como conjunto de validação na seleção de flags do `TeamNet`.
+* **Validação:** temporada **2023** (`285` jogos com margem e linha disponíveis).
+* **Out-of-Sample (OOS):** temporadas **2024–2026** (`810` jogos até a Semana 16 de 2026).
+* **Clima em tempo real (`Open-Meteo`):** para jogos futuros com `roof == 'outdoors'`, `fetch_weather.py` consulta temperatura (°F), vento (mph) e precipitação previstos para o horário do kickoff (`America/New_York`), e `apply_weather.py` atualiza apenas `data.pkl["left"]`. Estádios `dome` ou retráteis/fechados mantêm o padrão neutro (`70.0°F / 0.0 mph`).
+  * *Ressalva de simetria treino/produção:* no backtest histórico, `--with-weather` utiliza o **clima medido** durante o jogo (`nflverse`). Em produção, apenas a **previsão pré-jogo** está disponível — portanto, o impacto histórico de clima é otimista em relação ao ambiente ao vivo.
 
-- The model never takes betting lines as input.
-- The Transformer ties the ridge, and neither shows an edge against the spread.
-- Its win probabilities are well calibrated: games it put near 65% were won 71% of the time, and near 74%, 72%.
+---
 
-**What helped:** updating ratings every week (by far the most), knowing the quarterback, knowing which starters are out, and on-field player values for preseason forecasts.
+## 2. Avaliação do Modelo
 
-**What did not:** attention pooling, a bigger network, scheme and unit matchups, team-specific home field, and a player-level Transformer.
+![Avaliação do Modelo NFL Transformers](nfl_report_v2.png)
 
-Many ideas were tried on the same seasons, so small gains may be luck. The cleanest test is `predictions.csv`, logged before the games. Full details, in Portuguese, are in [EXPERIMENTS.md](EXPERIMENTS.md).
+### 2.1 Ablação de Flags (`TeamNet` Independente — sem `--anchor`)
 
-## Setup
+Cada flag foi removida individualmente do pacote completo para isolar seu efeito real em validação (`2023`) e OOS (`2024+`):
 
-```bash
-git clone https://github.com/lfernascimento/Transformer-NFL.git
-cd Transformer-NFL
-pip install torch pandas numpy scipy scikit-learn
-```
+| Configuração | MAE 2023 (Val) | MAE 2024+ (OOS) | ML 2024+ | ATS 2024+ | Δ MAE 2023 vs. FULL | Δ MAE 2024+ vs. FULL |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`FULL` (`ridge+qb+wx+situ`, `k=16`, `decay=0.10`)** | 10.237 | **9.753** | 67.2% | **51.4%** | — | — |
+| `- qb` | 10.268 | 9.826 | 66.2% | 50.6% | `+0.031` | `+0.073` |
+| `- weather` | 10.262 | 9.784 | 66.3% | 51.3% | `+0.025` | `+0.031` |
+| `- situational` | **10.211** | 9.776 | 67.4% | 50.9% | `-0.026` | `+0.023` |
+| `- decay` (`decay=0.0`) | 10.235 | 9.762 | **67.5%** | 51.3% | `-0.002` | `+0.009` |
+| `SOLO ridge` | 10.255 | 9.865 | 66.5% | 50.4% | `+0.018` | `+0.112` |
 
-## Usage
+**Leitura técnica:**
+* **`--with-qb`:** **maior efeito em `2024+`** (`-0.073` MAE, `+1.0%` ML, `+0.8%` ATS), mas **efeito pequeno em `2023`** (`-0.031` MAE).
+* **`--with-weather`:** segundo maior efeito consistente (`-0.025` em `2023`, `-0.031` e `+0.9%` ML em `2024+`), porém próximo da variância entre *seeds* do `TeamNet` (`10.24` a `10.42` em `2023`) e medido sobre clima observado (não previsto).
+* **`--situational` e `--decay`:** impacto praticamente neutro na validação de `2023` (remover `--situational` **melhorou** `2023` de `10.237` para `10.211`, e `FULL` superou `SOLO ridge` por apenas `0.018` em `2023`).
 
-```bash
-python prep.py                 # builds data.pkl
-python pretrain.py             # optional, play_encoder.pt is included
-python team.py --with-ridge    # trains the game model, saves pred.pkl
-python log.py                  # logs upcoming games
-python check.py                # calibration against the line
-python sim.py                  # season simulation
-```
+### 2.2 Testes Rejeitados (*Walk-Forward* e Residual)
 
-## Project structure
+Nenhuma das hipóteses abaixo entregou ganho consistente fora da amostra; todas foram mantidas fora do pipeline de produção:
 
-| File | Description |
-|---|---|
-| `prep.py` | Data preparation |
-| `pretrain.py`, `play_encoder.pt` | Play encoder and its weights |
-| `team.py`, `team2.py` | Game model (`team2.py` is the attention pooling test) |
-| `common.py`, `log.py`, `check.py` | Shared code, prediction log, calibration |
-| `sim.py`, `season.py`, `league.py`, `record.py` | Season simulation and playoff rules |
-| `players.py`, `values.py`, `player_value.py`, `player_net.py` | Player experiments |
-| `matchups.py`, `schemes.py`, `homefield.py`, `preseason test.py` | Other experiments |
+#### A. Lesões/Inativos: Contagem Simples vs. Ponderado por `snap_counts` (`test_inj_snaps.py`)
+*Walk-forward sem vazamento (`2023–2024 → 2025` e `2023–2025 → 2026`, média móvel de `snap_pct` das últimas 6 semanas anteriores ao jogo).*
+Média `|diff|` entre times: simples `[0.619, 0.863, 0.817, 0.756]` vs. snaps `[0.393, 0.360, 0.361, 0.402]` (`ol`, `skill`, `front7`, `db`).
 
-The player experiments build on each other. Run them in this order: `players.py`, `sim.py` (builds `data_long.pkl`), `values.py` (downloads `players.csv`), `schemes.py` (downloads the participation files), `player_value.py`, `player_net.py`.
+| Modelo (`2025–2026`) | Método | MAE Base → Ajustado | Linha | ATS | ML |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| **Winners (`pred_ml.pkl`, `alpha=500`)** | Simples (bruto) | `9.6625 → 9.6604` | `9.4695` | `51.7%` (`266-249`) | `67.0%` |
+| **Winners (`pred_ml.pkl`, `alpha=500`)** | Ponderado (`snaps`) | `9.6625 → 9.6646` | `9.4695` | `50.7%` (`261-254`) | `66.7%` |
+| **Ancorado (`pred_ats.pkl`, `alpha=1000`)** | Simples (bruto) | `9.4579 → 9.4546` | `9.4695` | `53.0%` (`273-242`) | `66.7%` |
+| **Ancorado (`pred_ats.pkl`, `alpha=1000`)** | Ponderado (`snaps`) | `9.4579 → 9.4531` | `9.4695` | `52.6%` (`271-244`) | `66.7%` |
 
-## Data
+* *Nota sobre estabilidade:* ponderar por `snap_counts` estabilizou os coeficientes de `db` (no ancorado, de `-0.072 → +0.095` no bruto para **`+0.201 → +0.285`**), `skill` (`+0.255 → +0.282`) e `front7` (`+0.166 → +0.180`), mas não se converteu em melhora prática de MAE (`-0.0015`) nem de ATS (`-0.4%`) sobre o relatório simples.
 
-Play-by-play, snap counts, participation and schedules from [nflverse](https://github.com/nflverse/nflverse-data). `data.pkl` and `data_long.pkl` are not included because they exceed GitHub's file size limit.
+#### B. Descanso, Viagem/Fuso e Reversão de Jogos de 1 Posse (`test_rest_reversion.py`)
+*Ridge ajustado no residual de `pred.pkl` (`withAnchor=True`, `K=16`, `decay=0.10`), treino `2017–2022` → validação `2023` (`285j`) e OOS `2024+` (`810j`).*
 
-## Outputs
+| Grupo (`alpha=1000`, melhor configuração) | MAE 2023 (Base → Aj.) | ATS 2023 | MAE 2024+ (Base → Aj.) | ATS 2024+ |
+| :--- | :---: | :---: | :---: | :---: |
+| **Descanso + Viagem + Body Clock** | `9.9851 → 9.9837` (`-0.0014`) | `52.4% → 50.6%` | `9.5483 → 9.5599` (`+0.0116`) | `49.7% → 50.8%` |
+| **Reversão de 1 posse (`close_luck_diff`)** | `9.9851 → 9.9850` (`-0.0001`) | `52.4% → 51.7%` | `9.5483 → 9.5499` (`+0.0016`) | `49.7% → 50.8%` |
+| **Tudo junto** | `9.9851 → 9.9843` (`-0.0008`) | `52.4% → 51.7%` | `9.5483 → 9.5619` (`+0.0136`) | `49.7% → 51.1%` |
 
-- `predictions.csv`: picks logged before the games
-- `season_odds.csv`, `sim_now.csv`: current playoff and Super Bowl odds
-- `sim_preseason.csv`: odds from before Week 1
-- `record.csv`: simulated preseason records against real ones
+* *Leitura:* os sinais econômicos vieram na direção esperada (ex.: `close_luck_diff = -0.938` em `alpha=100`), mas já estavam precificados pela linha de fechamento e apenas adicionaram ruído em `2024+`.
+
+---
+
+## 3. Conclusão
+
+Até o momento, **nenhuma feature comprovou vantagem sobre a linha de fechamento**. O avanço desta auditoria foi **metodológico**: pré-treino restrito a `2016–2022`, clima previsto (`Open-Meteo`) para jogos futuros *outdoor* e logs separados, registrados e congelados antes dos jogos.
+
+---
+
+## 4. Fluxo de Produção (Semana 17+)
+
+> **Logs oficiais:** `log_ml_wx.csv` e `log_ats_wx.csv`.
+> *(O `prep.py` só baixa arquivos que não existem localmente — apague o `2026.csv.gz` antes de rodar para garantir a atualização até a Semana 16.)*
+
+```powershell
+# 1. Atualizar dados (apagar 2026.csv.gz para baixar a Semana 16), depois buscar e aplicar clima real
+Remove-Item -ErrorAction SilentlyContinue 2026.csv.gz
+py prep.py
+py fetch_weather.py
+py apply_weather.py
+
+# 2. Modelo Winners (independente, clima real Open-Meteo)
+py team.py --with-ridge --with-qb --with-weather --situational --k=16 --decay=0.10
+Copy-Item pred.pkl pred_ml_wx.pkl
+py log.py pred_ml_wx.pkl log_ml_wx.csv
+
+# 3. Modelo ATS (ancorado na linha de fechamento, clima real Open-Meteo)
+py team.py --with-ridge --with-qb --with-weather --situational --k=16 --decay=0.10 --anchor --huber --center-res
+Copy-Item pred.pkl pred_ats_wx.pkl
+py log.py pred_ats_wx.pkl log_ats_wx.csv
